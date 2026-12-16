@@ -63,17 +63,21 @@ export const ONESHOT_PRO_ENDPOINT =
   'https://oneshot-pro.www.deepl.com/v1/translate'
 
 /**
- * Request profile pinned to the official DeepL iOS app (26.42, build 5443737),
- * mirroring OwO-Network/DLX. DeepL rate-limits clients whose TLS fingerprint,
- * User-Agent and `app_information` tell inconsistent stories, so every value
- * below must stay on one coherent iOS profile.
+ * Fallback request profile pinned to the official DeepL iOS app (26.62, build
+ * 5443737), mirroring OwO-Network/DLX. DeepL rate-limits clients whose TLS
+ * fingerprint, User-Agent and `app_information` tell inconsistent stories, so
+ * every value below must stay on one coherent iOS profile.
+ *
+ * The advertised marketing version is resolved lazily at runtime from Apple's
+ * App Store lookup API (`version.ts`); `IOS_APP_VERSION` is the fallback when
+ * that lookup is unreachable.
  *
  * `IOS_OS_VERSION` is what the app reports through `UIDevice.systemVersion` and
  * `x-app-os-version`. It must be a shipping iOS major: the IPA is built against
  * iphoneos26.5, and a future value combined with an iOS TLS fingerprint is
  * rejected with HTTP 429 (and can temporarily ban the IP).
  */
-export const IOS_APP_VERSION = '26.42'
+export const IOS_APP_VERSION = '26.62'
 export const IOS_APP_BUILD = '5443737'
 export const IOS_OS_VERSION = '26.0'
 export const IOS_CFNETWORK_VERSION = '3826.600.41'
