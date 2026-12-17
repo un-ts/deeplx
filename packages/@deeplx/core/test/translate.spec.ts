@@ -368,6 +368,7 @@ test('translateByDeepLX aborts the version wait in the warmup branch', async () 
 test('translateByDeepLX handles a non-Error reason before starting a version lookup', async () => {
   const mockXfetch = vi.fn<typeof xfetch>()
   await setupXfetchMock(mockXfetch)
+  const { resolveIOSAppVersion } = setupPendingVersionLookup()
   const { translateByDeepLX } = await import('@deeplx/core')
   const controller = new AbortController()
   controller.abort('stop')
@@ -386,5 +387,6 @@ test('translateByDeepLX handles a non-Error reason before starting a version loo
   expect(result).toMatchObject({ code: 503 })
   const message = 'message' in result ? result.message : ''
   expect(message).toContain('AbortError')
+  expect(resolveIOSAppVersion).not.toHaveBeenCalled()
   expect(mockXfetch).not.toHaveBeenCalled()
 })
