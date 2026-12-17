@@ -89,6 +89,43 @@ async function warmCookies(proxyUrl?: string) {
   return warmupPromise
 }
 
+function getAbortReason(signal: AbortSignal): Error {
+  const reason = (signal as { readonly reason?: unknown }).reason
+  if (reason instanceof Error) {
+    return reason
+  }
+  const error = new Error('The operation was aborted', { cause: reason })
+  error.name = 'AbortError'
+  return error
+}
+
+async function waitForIOSAppVersion(
+  transport: Awaited<ReturnType<typeof createTransport>>,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!signal) {
+    return resolveIOSAppVersion(transport)
+  }
+  if (signal.aborted) {
+    throw getAbortReason(signal)
+  }
+
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(getAbortReason(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([resolveIOSAppVersion(transport), aborted])
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+}
+
 type ResolveResult<T> =
   { success: false; error: string } | { success: true; value: T }
 
@@ -429,21 +466,26 @@ export const translateByDeepLX = async <T extends string | readonly string[]>(
   // The texts that travel: oneshot's `text` field holds just the non-blank ones.
   const payload = positions.map(position => texts[position])
 
+  const reqId = Date.now()
   let requestCookies = cookies
   let appVersion: string
   let transport: Awaited<ReturnType<typeof createTransport>>
-  if (!requestCookies && !dlSession && !skipWarm) {
-    transport = await createTransport(proxyUrl)
-    ;[appVersion] = await Promise.all([
-      resolveIOSAppVersion(transport),
-      warmCookies(proxyUrl),
-    ])
-    requestCookies = sharedCookies
-  } else {
-    transport = await createTransport(proxyUrl)
-    appVersion = skipWarm
-      ? IOS_APP_VERSION
-      : await resolveIOSAppVersion(transport)
+  try {
+    if (!requestCookies && !dlSession && !skipWarm) {
+      transport = await createTransport(proxyUrl)
+      ;[appVersion] = await Promise.all([
+        waitForIOSAppVersion(transport, signal),
+        warmCookies(proxyUrl),
+      ])
+      requestCookies = sharedCookies
+    } else {
+      transport = await createTransport(proxyUrl)
+      appVersion = skipWarm
+        ? IOS_APP_VERSION
+        : await waitForIOSAppVersion(transport, signal)
+    }
+  } catch (error: unknown) {
+    return parseTranslationError(error, reqId)
   }
 
   const reqData: OneshotRequest = {
@@ -459,8 +501,6 @@ export const translateByDeepLX = async <T extends string | readonly string[]>(
       instance_id: getInstanceID(),
     },
   }
-
-  const reqId = Date.now()
 
   let response: OneshotResponse | null
   try {

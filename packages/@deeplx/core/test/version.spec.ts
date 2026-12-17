@@ -165,3 +165,25 @@ test('resolveIOSAppVersion rejects mismatched app metadata or timed-out lookups'
   vi.advanceTimersByTime(APP_VERSION_LOOKUP_TIMEOUT_MS + 1)
   await expect(pending).resolves.toBe(IOS_APP_VERSION)
 })
+
+test('resolveIOSAppVersion falls back and retries when AbortController is unavailable', async () => {
+  const NativeAbortController = globalThis.AbortController
+  const fetchMock = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(
+      new Response(JSON.stringify(VALID_PAYLOAD), { status: 200 }),
+    )
+  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('AbortController', void 0)
+
+  const { APP_VERSION_RETRY_BACKOFF_MS, resolveIOSAppVersion } =
+    await import('../src/version.ts')
+
+  await expect(resolveIOSAppVersion()).resolves.toBe(IOS_APP_VERSION)
+  expect(fetchMock).not.toHaveBeenCalled()
+
+  vi.stubGlobal('AbortController', NativeAbortController)
+  vi.advanceTimersByTime(APP_VERSION_RETRY_BACKOFF_MS + 1)
+  await expect(resolveIOSAppVersion()).resolves.toBe('26.99')
+  expect(fetchMock).toHaveBeenCalledOnce()
+})

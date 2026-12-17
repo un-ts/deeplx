@@ -103,12 +103,13 @@ export async function resolveIOSAppVersion(
   }
 
   attemptedAt = now
-  inflightLookup = (async () => {
-    const controller = new AbortController()
-    const timer = setTimeout(() => {
-      controller.abort()
-    }, APP_VERSION_LOOKUP_TIMEOUT_MS)
+  const lookup = (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
+      const controller = new AbortController()
+      timer = setTimeout(() => {
+        controller.abort()
+      }, APP_VERSION_LOOKUP_TIMEOUT_MS)
       const response = await globalThis.fetch(DEEPL_APP_STORE_LOOKUP_URL, {
         signal: controller.signal,
         ...transport,
@@ -127,10 +128,16 @@ export async function resolveIOSAppVersion(
     } catch {
       return cachedOrFallback()
     } finally {
-      clearTimeout(timer)
-      inflightLookup = null
+      if (timer) {
+        clearTimeout(timer)
+      }
     }
   })()
 
-  return inflightLookup
+  inflightLookup = lookup
+  try {
+    return await lookup
+  } finally {
+    inflightLookup = null
+  }
 }
