@@ -25,6 +25,6 @@ test('Chinese target codes keep their script variants', () => {
 test('regional DE-CH and FR-CA codes resolve in both source and target maps', () => {
   expect(TARGET_LANG_MAP['DE-CH']).toBe('de-CH')
   expect(TARGET_LANG_MAP['FR-CA']).toBe('fr-CA')
-  expect(SOURCE_LANG_MAP['DE-CH']).toBe('de-CH')
-  expect(SOURCE_LANG_MAP['FR-CA']).toBe('fr-CA')
+  expect(SOURCE_LANG_MAP['DE-CH']).toBe('de')
+  expect(SOURCE_LANG_MAP['FR-CA']).toBe('fr')
 })

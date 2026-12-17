@@ -173,6 +173,8 @@ export const SOURCE_LANG_MAP: Record<string, string> = {
   ...TARGET_LANG_MAP,
   EN: 'en',
   PT: 'pt',
+  'DE-CH': 'de',
+  'FR-CA': 'fr',
   // DeepL's source codes are the generic language forms. zh-Hans/zh-Hant are
   // target-only script variants: sent as a source hint they are silently
   // ignored, so ambiguous mixed-script Chinese fell back to auto-detection and
