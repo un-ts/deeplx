@@ -207,11 +207,26 @@ test('TLS groups include hybrid key exchange when the runtime supports it', asyn
 })
 
 test('createTransport preserves the explicit proxy dispatcher with a non-Agent global dispatcher', async () => {
-  const { getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } =
-    await import('undici')
-  const previous = getGlobalDispatcher()
-  const globalProxy = new ProxyAgent('http://127.0.0.1:8080')
-  setGlobalDispatcher(globalProxy)
+  await globalThis.fetch('data:,')
+  const globalRecord = globalThis as Record<symbol, unknown>
+  const previousDispatchers = Object.getOwnPropertySymbols(globalThis)
+    .filter(sym =>
+      String(sym.description).startsWith('undici.globalDispatcher.'),
+    )
+    .map(symbol => [symbol, globalRecord[symbol]] as const)
+  if (previousDispatchers.length === 0) {
+    throw new Error('Undici global dispatcher was not initialized')
+  }
+  const { createProxy } = await import('node-fetch-native/proxy')
+  const globalProxy = createProxy({ url: 'http://127.0.0.1:8080' })
+  const globalDispatcher = globalProxy.dispatcher
+  if (!globalDispatcher) {
+    throw new Error('Proxy dispatcher was not created')
+  }
+  // Public setGlobalDispatcher also mirrors the agent across versioned slots.
+  for (const [symbol] of previousDispatchers) {
+    globalRecord[symbol] = globalDispatcher
+  }
 
   try {
     const { createTransport } = await import('../src/transport.ts')
@@ -224,8 +239,15 @@ test('createTransport preserves the explicit proxy dispatcher with a non-Agent g
       await transport.dispatcher?.close()
     }
   } finally {
-    setGlobalDispatcher(previous)
-    await globalProxy.close()
+    for (const [symbol, dispatcher] of previousDispatchers) {
+      if (dispatcher === undefined) {
+        delete globalRecord[symbol]
+      } else {
+        globalRecord[symbol] = dispatcher
+      }
+    }
+    globalProxy.agent?.destroy()
+    await globalDispatcher.close()
   }
 })
 
