@@ -280,6 +280,80 @@ test('createProxyConnector rejects a clean proxy close before CONNECT completes'
   }
 })
 
+test('createProxyConnector preserves fragmented headers and leftover bytes', async () => {
+  const payload = 'origin-early-data'
+  const sockets = new Set<net.Socket>()
+  const server = net.createServer(socket => {
+    sockets.add(socket)
+    socket.once('data', () => {
+      socket.write('HTTP/1.1 200 Connection Established\r\n')
+      setImmediate(() => {
+        socket.write(`\r\n${payload}`)
+      })
+    })
+  })
+  await new Promise<void>(resolve => {
+    server.listen(0, '127.0.0.1', resolve)
+  })
+
+  try {
+    const port = (server.address() as net.AddressInfo).port
+    const { createProxyConnector } = await import('../src/transport.ts')
+    const connect = createProxyConnector(`http://127.0.0.1:${port}`)
+    const received = new Promise<string>((resolve, reject) => {
+      connect(
+        { hostname: 'example.com', port: '80', protocol: 'http:' },
+        (error, socket) => {
+          if (error || !socket) {
+            reject(error ?? new Error('missing socket'))
+            return
+          }
+          // Undici attaches its socket handlers inside the connector callback.
+          socket.once('error', reject)
+          socket.once('data', (chunk: Buffer) => {
+            socket.destroy()
+            resolve(chunk.toString())
+          })
+        },
+      )
+    })
+    await expect(received).resolves.toBe(payload)
+  } finally {
+    for (const socket of sockets) {
+      socket.destroy()
+    }
+    await closeServer(server)
+  }
+})
+
+test('createProxyConnector reports HTTPS proxy TLS failures', async () => {
+  const sockets = new Set<net.Socket>()
+  const server = tls.createServer(socket => {
+    sockets.add(socket)
+  })
+  await new Promise<void>(resolve => {
+    server.listen(0, '127.0.0.1', resolve)
+  })
+
+  try {
+    const port = (server.address() as net.AddressInfo).port
+    const { createProxyConnector } = await import('../src/transport.ts')
+    const connect = createProxyConnector(`https://127.0.0.1:${port}`)
+    await expect(
+      connectAsync(connect, {
+        hostname: 'example.com',
+        port: '443',
+        protocol: 'https:',
+      }),
+    ).rejects.toThrow()
+  } finally {
+    for (const socket of sockets) {
+      socket.destroy()
+    }
+    await closeServer(server)
+  }
+})
+
 test('proxy and bypassed direct connectors enforce a connection deadline', async () => {
   vi.useFakeTimers()
   const sockets = new Set<net.Socket>()
