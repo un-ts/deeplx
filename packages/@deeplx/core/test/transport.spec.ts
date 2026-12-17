@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { HTTP_STATUS_OK } from '@deeplx/core'
 
+const CONNECT_TIMEOUT_MS = 10_000
+
 beforeEach(() => {
   vi.resetModules()
 })
@@ -14,9 +16,35 @@ afterEach(() => {
   delete process.env.https_proxy
   delete process.env.no_proxy
   delete (globalThis as Record<string, unknown>).WebSocketPair
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+type ProxyConnector = ReturnType<
+  typeof import('../src/transport.ts').createProxyConnector
+>
+
+function connectAsync(
+  connect: ProxyConnector,
+  opts: Parameters<ProxyConnector>[0],
+): Promise<net.Socket> {
+  return new Promise<net.Socket>((resolve, reject) => {
+    connect(opts, (err, socket) => {
+      if (err || !socket) {
+        reject(err ?? new Error('missing socket'))
+      } else {
+        resolve(socket)
+      }
+    })
+  })
+}
+
+function closeServer(server: net.Server): Promise<void> {
+  return new Promise(resolve => {
+    server.close(() => resolve())
+  })
+}
 
 test('createTransport reuses a cached undici dispatcher for direct and proxied calls', async () => {
   const { createTransport } = await import('../src/transport.ts')
@@ -89,25 +117,9 @@ test('createProxyConnector tunnels HTTP and HTTPS through a CONNECT proxy with a
     'localhost,.internal.local',
   )
 
-  const connectAsync = (opts: {
-    hostname: string
-    port?: string
-    protocol: string
-    servername?: string
-  }) =>
-    new Promise<net.Socket>((resolve, reject) => {
-      connect(opts, (err, socket) => {
-        if (err || !socket) {
-          reject(err ?? new Error('missing socket'))
-        } else {
-          resolve(socket)
-        }
-      })
-    })
-
   try {
     // 1. Proxied plain HTTP tunnel
-    const plainTunnel = await connectAsync({
+    const plainTunnel = await connectAsync(connect, {
       hostname: '127.0.0.1',
       port: String(httpPort),
       protocol: 'http:',
@@ -119,7 +131,7 @@ test('createProxyConnector tunnels HTTP and HTTPS through a CONNECT proxy with a
 
     // 2. Proxied HTTPS tunnel (upgrade to TLS over CONNECT; self-signed fails cert verification after 200 CONNECT)
     await expect(
-      connectAsync({
+      connectAsync(connect, {
         hostname: '127.0.0.1',
         port: String(httpsPort),
         protocol: 'https:',
@@ -129,7 +141,7 @@ test('createProxyConnector tunnels HTTP and HTTPS through a CONNECT proxy with a
 
     // 3. Non-200 proxy CONNECT refusal
     await expect(
-      connectAsync({
+      connectAsync(connect, {
         hostname: '127.0.0.1',
         port: '1',
         protocol: 'https:',
@@ -137,7 +149,7 @@ test('createProxyConnector tunnels HTTP and HTTPS through a CONNECT proxy with a
     ).rejects.toThrow('Proxy CONNECT failed with status 502')
 
     // 4. Bypassed plain HTTP via `no_proxy` (`localhost`)
-    const bypassedPlain = await connectAsync({
+    const bypassedPlain = await connectAsync(connect, {
       hostname: 'localhost',
       port: String(httpPort),
       protocol: 'http:',
@@ -146,7 +158,7 @@ test('createProxyConnector tunnels HTTP and HTTPS through a CONNECT proxy with a
 
     // 5. Bypassed HTTPS via `no_proxy` (`localhost`, self-signed cert rejects during direct TLS handshake)
     await expect(
-      connectAsync({
+      connectAsync(connect, {
         hostname: 'localhost',
         port: String(httpsPort),
         protocol: 'https:',
@@ -169,6 +181,133 @@ test('createTransport falls back gracefully on edge/non-undici runtimes', async 
   })
 
   const proxied = await createTransport('http://127.0.0.1:8080')
-  expect(proxied.dispatcher).toBeUndefined()
+  expect(proxied.dispatcher).toBeDefined()
   expect(proxied.agent).toBeDefined()
+  proxied.agent?.destroy()
+  await proxied.dispatcher?.close()
+})
+
+test('TLS groups include hybrid key exchange when the runtime supports it', async () => {
+  const { SAFARI_TLS_OPTIONS } = await import('../src/transport.ts')
+  const groups = String(SAFARI_TLS_OPTIONS.ecdhCurve).split(':')
+  let supportsHybrid = true
+  try {
+    tls.createSecureContext({ ecdhCurve: 'X25519MLKEM768' })
+  } catch {
+    supportsHybrid = false
+  }
+
+  expect(groups.includes('X25519MLKEM768')).toBe(supportsHybrid)
+  expect(groups.filter(group => group !== 'X25519MLKEM768')).toStrictEqual([
+    'X25519',
+    'P-256',
+    'P-384',
+    'P-521',
+  ])
+})
+
+test('createTransport preserves the explicit proxy dispatcher with a non-Agent global dispatcher', async () => {
+  const { getGlobalDispatcher, ProxyAgent, setGlobalDispatcher } =
+    await import('undici')
+  const previous = getGlobalDispatcher()
+  const globalProxy = new ProxyAgent('http://127.0.0.1:8080')
+  setGlobalDispatcher(globalProxy)
+
+  try {
+    const { createTransport } = await import('../src/transport.ts')
+    const transport = await createTransport('http://127.0.0.1:8081')
+    try {
+      expect(transport.agent).toBeDefined()
+      expect(transport.dispatcher).toBeDefined()
+    } finally {
+      transport.agent?.destroy()
+      await transport.dispatcher?.close()
+    }
+  } finally {
+    setGlobalDispatcher(previous)
+    await globalProxy.close()
+  }
+})
+
+test('createProxyConnector rejects a clean proxy close before CONNECT completes', async () => {
+  const sockets = new Set<net.Socket>()
+  const server = net.createServer(socket => {
+    sockets.add(socket)
+    socket.end()
+  })
+  await new Promise<void>(resolve => {
+    server.listen(0, '127.0.0.1', resolve)
+  })
+
+  try {
+    const port = (server.address() as net.AddressInfo).port
+    const { createProxyConnector } = await import('../src/transport.ts')
+    const connect = createProxyConnector(`http://127.0.0.1:${port}`)
+    await expect(
+      connectAsync(connect, {
+        hostname: 'example.com',
+        port: '443',
+        protocol: 'https:',
+      }),
+    ).rejects.toThrow('Connection closed before setup completed')
+  } finally {
+    for (const socket of sockets) {
+      socket.destroy()
+    }
+    await closeServer(server)
+  }
+})
+
+test('proxy and bypassed direct connectors enforce a connection deadline', async () => {
+  vi.useFakeTimers()
+  const sockets = new Set<net.Socket>()
+  const server = net.createServer(socket => {
+    sockets.add(socket)
+  })
+  const receivedProxyRequest = new Promise<void>(resolve => {
+    server.on('connection', socket => {
+      socket.once('data', () => resolve())
+    })
+  })
+  await new Promise<void>(resolve => {
+    server.listen(0, '127.0.0.1', resolve)
+  })
+
+  try {
+    const port = (server.address() as net.AddressInfo).port
+    const proxyUrl = `http://127.0.0.1:${port}`
+    const { createProxyConnector } = await import('../src/transport.ts')
+    const proxyAttempt = connectAsync(createProxyConnector(proxyUrl), {
+      hostname: 'example.com',
+      port: '443',
+      protocol: 'https:',
+    })
+    const proxyFailure = expect(proxyAttempt).rejects.toThrow(
+      'Connection timed out after 10000ms',
+    )
+    await receivedProxyRequest
+    await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS)
+    await proxyFailure
+
+    const directConnection = new Promise<void>(resolve => {
+      server.once('connection', () => resolve())
+    })
+    const directAttempt = connectAsync(createProxyConnector(proxyUrl, '*'), {
+      hostname: '127.0.0.1',
+      port: String(port),
+      protocol: 'https:',
+      servername: 'localhost',
+    })
+    const directFailure = expect(directAttempt).rejects.toThrow(
+      'Connection timed out after 10000ms',
+    )
+    await directConnection
+    await vi.advanceTimersByTimeAsync(CONNECT_TIMEOUT_MS)
+    await directFailure
+  } finally {
+    for (const socket of sockets) {
+      socket.destroy()
+    }
+    await closeServer(server)
+  }
 })
