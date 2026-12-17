@@ -28,7 +28,8 @@
     "./package.json": "./package.json"
   },
   "browser": {
-    "./lib/random.js": "./lib/random.browser.js"
+    "./lib/random.js": "./lib/random.browser.js",
+    "./lib/transport.js": "./lib/transport.browser.js"
   },
   "files": [
     "index.d.cts",

@@ -1,4 +1,3 @@
-import { createProxy } from 'node-fetch-native/proxy'
 import { isXFetchError, xfetch } from 'x-fetch'
 
 import {
@@ -22,6 +21,7 @@ import {
   type TargetLanguage,
 } from './constants.ts'
 import { randomUUID } from './random.ts'
+import { createTransport, resolveIOSAppVersion } from './transport.ts'
 import type {
   DeepLXTranslationErrorResult,
   DeepLXTranslationResult,
@@ -57,9 +57,10 @@ async function warmCookies(proxyUrl?: string) {
   }
   warmupPromise = (async () => {
     try {
+      const transport = await createTransport(proxyUrl)
       const res = await xfetch('https://www.deepl.com/translator', {
         type: null,
-        ...createProxy({ url: proxyUrl }),
+        ...transport,
       })
       const setCookie =
         // `Set-Cookie` is a forbidden response header name, and `getSetCookie()`
@@ -86,6 +87,43 @@ async function warmCookies(proxyUrl?: string) {
     }
   })()
   return warmupPromise
+}
+
+function getAbortReason(signal: AbortSignal): Error {
+  const reason = (signal as { readonly reason?: unknown }).reason
+  if (reason instanceof Error) {
+    return reason
+  }
+  const error = new Error('The operation was aborted', { cause: reason })
+  error.name = 'AbortError'
+  return error
+}
+
+async function waitForIOSAppVersion(
+  transport: Awaited<ReturnType<typeof createTransport>>,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!signal) {
+    return resolveIOSAppVersion(transport)
+  }
+  if (signal.aborted) {
+    throw getAbortReason(signal)
+  }
+
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(getAbortReason(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([resolveIOSAppVersion(transport), aborted])
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
 }
 
 type ResolveResult<T> =
@@ -159,6 +197,7 @@ function parseTranslationError(
 }
 
 function buildHeaders(
+  appVersion: string,
   dlSession?: string,
   requestCookies?: string,
 ): Record<string, string> {
@@ -173,7 +212,7 @@ function buildHeaders(
     // URLSession product-style User-Agent: CFBundleName/short version +
     // CFNetwork + Darwin. Do not invent alternate formats (e.g. embedding the
     // bundle ID) — a mismatched UA is a cheap ban signal.
-    'User-Agent': `DeepL/${IOS_APP_VERSION} CFNetwork/${IOS_CFNETWORK_VERSION} Darwin/${IOS_DARWIN_VERSION}`,
+    'User-Agent': `DeepL/${appVersion} CFNetwork/${IOS_CFNETWORK_VERSION} Darwin/${IOS_DARWIN_VERSION}`,
     // ClientInfos.appHeaders — only these three x-app-* keys exist in the iOS
     // binary.
     'x-app-os-version': IOS_OS_VERSION,
@@ -427,10 +466,26 @@ export const translateByDeepLX = async <T extends string | readonly string[]>(
   // The texts that travel: oneshot's `text` field holds just the non-blank ones.
   const payload = positions.map(position => texts[position])
 
+  const reqId = Date.now()
   let requestCookies = cookies
-  if (!requestCookies && !dlSession && !skipWarm) {
-    await warmCookies(proxyUrl)
-    requestCookies = sharedCookies
+  let appVersion: string
+  let transport: Awaited<ReturnType<typeof createTransport>>
+  try {
+    if (!requestCookies && !dlSession && !skipWarm) {
+      transport = await createTransport(proxyUrl)
+      ;[appVersion] = await Promise.all([
+        waitForIOSAppVersion(transport, signal),
+        warmCookies(proxyUrl),
+      ])
+      requestCookies = sharedCookies
+    } else {
+      transport = await createTransport(proxyUrl)
+      appVersion = skipWarm
+        ? IOS_APP_VERSION
+        : await waitForIOSAppVersion(transport, signal)
+    }
+  } catch (error: unknown) {
+    return parseTranslationError(error, reqId)
   }
 
   const reqData: OneshotRequest = {
@@ -441,13 +496,11 @@ export const translateByDeepLX = async <T extends string | readonly string[]>(
     app_information: {
       os: 'iOS',
       os_version: IOS_OS_VERSION,
-      app_version: IOS_APP_VERSION,
+      app_version: appVersion,
       app_build: IOS_APP_BUILD,
       instance_id: getInstanceID(),
     },
   }
-
-  const reqId = Date.now()
 
   let response: OneshotResponse | null
   try {
@@ -456,9 +509,9 @@ export const translateByDeepLX = async <T extends string | readonly string[]>(
       {
         method: 'POST',
         body: reqData,
-        headers: buildHeaders(dlSession, requestCookies),
+        headers: buildHeaders(appVersion, dlSession, requestCookies),
         signal,
-        ...createProxy({ url: proxyUrl }),
+        ...transport,
       },
     )
   } catch (error: unknown) {

@@ -22,7 +22,10 @@ function getAbbreviateLanguages() {
 export function abbreviateLanguage(
   language: string,
 ): SupportedCode | undefined {
-  return getAbbreviateLanguages()[
-    language.split('-')[0].toLowerCase() as Lowercase<Language>
-  ]
+  const dict = getAbbreviateLanguages()
+  const lower = language.toLowerCase() as Lowercase<Language>
+  return (
+    dict[lower] ??
+    dict[language.split('-')[0].toLowerCase() as Lowercase<Language>]
+  )
 }

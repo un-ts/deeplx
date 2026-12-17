@@ -5,6 +5,12 @@ import { build } from 'vite'
 import { expect, test } from 'vitest'
 
 import { randomUUID } from '../src/random.browser.ts'
+import {
+  createTransport,
+  resolveIOSAppVersion,
+} from '../src/transport.browser.ts'
+
+import { IOS_APP_VERSION } from '@deeplx/core'
 
 // A browser (or a browser extension) can only use this library if its published
 // resolution gets there: bundlers enter through `exports`, and `browser` in
@@ -39,6 +45,10 @@ test.skipIf(!existsSync(entry))(
       .join('')
 
     expect(code).not.toContain('node:crypto')
+    expect(code).not.toContain('node:https')
+    expect(code).not.toContain('node:net')
+    expect(code).not.toContain('node:tls')
+    expect(code).not.toContain('itunes.apple.com')
     expect(code).toContain('globalThis.crypto')
   },
 )
@@ -51,4 +61,11 @@ test('the browser twin generates a v4 UUID', () => {
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
   expect(first).toMatch(uuid)
   expect(randomUUID()).not.toBe(first)
+})
+
+test('the browser transport twin returns no-op transport and pinned version', async () => {
+  await expect(createTransport('http://127.0.0.1:8080')).resolves.toStrictEqual(
+    {},
+  )
+  await expect(resolveIOSAppVersion()).resolves.toBe(IOS_APP_VERSION)
 })

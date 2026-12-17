@@ -21,3 +21,10 @@ test('Chinese target codes keep their script variants', () => {
   expect(TARGET_LANG_MAP['ZH-HANS']).toBe('zh-Hans')
   expect(TARGET_LANG_MAP['ZH-HANT']).toBe('zh-Hant')
 })
+
+test('regional DE-CH and FR-CA codes resolve in both source and target maps', () => {
+  expect(TARGET_LANG_MAP['DE-CH']).toBe('de-CH')
+  expect(TARGET_LANG_MAP['FR-CA']).toBe('fr-CA')
+  expect(SOURCE_LANG_MAP['DE-CH']).toBe('de')
+  expect(SOURCE_LANG_MAP['FR-CA']).toBe('fr')
+})

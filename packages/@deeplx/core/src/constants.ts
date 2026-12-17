@@ -6,6 +6,7 @@ export const SUPPORTED_LANGUAGES = [
   { code: 'CS', language: 'Czech' },
   { code: 'DA', language: 'Danish' },
   { code: 'DE', language: 'German' },
+  { code: 'DE-CH', language: 'German (Swiss)' },
   { code: 'EL', language: 'Greek' },
   { code: 'EN', language: 'English' },
   { code: 'EN-GB', language: 'English (British)' },
@@ -15,6 +16,7 @@ export const SUPPORTED_LANGUAGES = [
   { code: 'ET', language: 'Estonian' },
   { code: 'FI', language: 'Finnish' },
   { code: 'FR', language: 'French' },
+  { code: 'FR-CA', language: 'French (Canadian)' },
   { code: 'HE', language: 'Hebrew' },
   { code: 'HU', language: 'Hungarian' },
   { code: 'ID', language: 'Indonesian' },
@@ -63,17 +65,21 @@ export const ONESHOT_PRO_ENDPOINT =
   'https://oneshot-pro.www.deepl.com/v1/translate'
 
 /**
- * Request profile pinned to the official DeepL iOS app (26.42, build 5443737),
- * mirroring OwO-Network/DLX. DeepL rate-limits clients whose TLS fingerprint,
- * User-Agent and `app_information` tell inconsistent stories, so every value
- * below must stay on one coherent iOS profile.
+ * Fallback request profile pinned to the official DeepL iOS app (26.62, build
+ * 5443737), mirroring OwO-Network/DLX. DeepL rate-limits clients whose TLS
+ * fingerprint, User-Agent and `app_information` tell inconsistent stories, so
+ * every value below must stay on one coherent iOS profile.
+ *
+ * The advertised marketing version is resolved lazily at runtime from Apple's
+ * App Store lookup API (`version.ts`); `IOS_APP_VERSION` is the fallback when
+ * that lookup is unreachable.
  *
  * `IOS_OS_VERSION` is what the app reports through `UIDevice.systemVersion` and
  * `x-app-os-version`. It must be a shipping iOS major: the IPA is built against
  * iphoneos26.5, and a future value combined with an iOS TLS fingerprint is
  * rejected with HTTP 429 (and can temporarily ban the IP).
  */
-export const IOS_APP_VERSION = '26.42'
+export const IOS_APP_VERSION = '26.62'
 export const IOS_APP_BUILD = '5443737'
 export const IOS_OS_VERSION = '26.0'
 export const IOS_CFNETWORK_VERSION = '3826.600.41'
@@ -120,6 +126,7 @@ export const TARGET_LANG_MAP: Record<string, string> = {
   CS: 'cs',
   DA: 'da',
   DE: 'de',
+  'DE-CH': 'de-CH',
   EL: 'el',
   'EN-GB': 'en-GB',
   'EN-US': 'en-US',
@@ -128,6 +135,7 @@ export const TARGET_LANG_MAP: Record<string, string> = {
   ET: 'et',
   FI: 'fi',
   FR: 'fr',
+  'FR-CA': 'fr-CA',
   HE: 'he',
   HU: 'hu',
   ID: 'id',
@@ -165,6 +173,8 @@ export const SOURCE_LANG_MAP: Record<string, string> = {
   ...TARGET_LANG_MAP,
   EN: 'en',
   PT: 'pt',
+  'DE-CH': 'de',
+  'FR-CA': 'fr',
   // DeepL's source codes are the generic language forms. zh-Hans/zh-Hant are
   // target-only script variants: sent as a source hint they are silently
   // ignored, so ambiguous mixed-script Chinese fell back to auto-detection and

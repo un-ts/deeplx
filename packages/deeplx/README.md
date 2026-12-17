@@ -70,6 +70,7 @@ Currently the following languages are supported:
 | CS           | Czech                    | Česky                   |
 | DA           | Danish                   | Dansk                   |
 | DE           | German                   | Deutsch                 |
+| DE-CH        | German (Swiss)           | Deutsch (Schweiz)       |
 | EL           | Greek                    | Ελληνικά                |
 | EN           | English                  | English                 |
 | EN-GB        | English (British)        | English (British)       |
@@ -79,6 +80,7 @@ Currently the following languages are supported:
 | ET           | Estonian                 | Eesti                   |
 | FI           | Finnish                  | Suomi                   |
 | FR           | French                   | Français                |
+| FR-CA        | French (Canadian)        | Français (Canada)       |
 | HE           | Hebrew                   | עברית                   |
 | HU           | Hungarian                | Magyar                  |
 | ID           | Indonesian               | Bahasa Indonesia        |
